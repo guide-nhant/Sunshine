@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <iostream>
 #include <thread>
+#include <vector>
 
 // platform includes
 #include <ApplicationServices/ApplicationServices.h>
@@ -339,7 +340,42 @@ const KeyCodeMap kKeyCodesMap[] = {
   }
 
   void unicode(input_t &input, char *utf8, int size) {
-    BOOST_LOG(info) << "unicode: Unicode input not yet implemented for MacOS."sv;
+    if (size <= 0) {
+      return;
+    }
+
+    auto macos_input = (macos_input_t *) input.get();
+    CFStringRef text = CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8 *) utf8, size, kCFStringEncodingUTF8, false);
+    if (!text) {
+      BOOST_LOG(warning) << "unicode: dropped text that is not valid UTF-8"sv;
+      return;
+    }
+
+    // One key press per visible character: applications handle a press as one edit, and an
+    // event carries only a short string.
+    const CFIndex length = CFStringGetLength(text);
+    for (CFIndex i = 0; i < length;) {
+      const CFRange range = CFStringGetRangeOfComposedCharactersAtIndex(text, i);
+      std::vector<UniChar> characters(range.length);
+      CFStringGetCharacters(text, range, characters.data());
+
+      for (const bool key_down : {true, false}) {
+        CGEventRef event = CGEventCreateKeyboardEvent(macos_input->keyboard_source, 0, key_down);
+        if (!event) {
+          continue;
+        }
+
+        // The text already is what the user typed, so held modifiers must not turn it into a shortcut.
+        CGEventSetFlags(event, (CGEventFlags) 0);
+        CGEventKeyboardSetUnicodeString(event, characters.size(), characters.data());
+        CGEventPost(kCGSessionEventTap, event);
+        CFRelease(event);
+      }
+
+      i = range.location + range.length;
+    }
+
+    CFRelease(text);
   }
 
   int alloc_gamepad(input_t &input, const gamepad_id_t &id, const gamepad_arrival_t &metadata, feedback_queue_t feedback_queue) {
