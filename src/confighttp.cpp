@@ -1726,7 +1726,6 @@ namespace confighttp {
     const auto shutdown_event = mail::man->event<bool>(mail::shutdown);
 
     const auto port_https = net::map_port(PORT_HTTPS);
-    const auto address_family = net::af_from_enum_string(config::sunshine.address_family);
 
     https_server_t server {config::nvhttp.cert, config::nvhttp.pkey};
 
@@ -1794,12 +1793,12 @@ namespace confighttp {
     server.resource["^/assets\\/.+$"]["GET"] = getAsset;
 
     server.config.reuse_address = true;
-    server.config.address = net::get_bind_address(address_family);
+    // LumeN: this machine only. Until a password is set, whoever reaches this
+    // page can set it, and the LumeN app does not need the page remotely.
+    server.config.address = "127.0.0.1";
     server.config.port = port_https;
 
-    // Store bind address for logging, use "localhost" as fallback for wildcard addresses
-    const auto bind_addr = server.config.address;
-    const auto display_addr = config::sunshine.bind_address.empty() ? "localhost"sv : std::string_view {bind_addr};
+    const auto display_addr = "localhost"sv;
 
     auto accept_and_run = [&](auto *server) {
       try {
