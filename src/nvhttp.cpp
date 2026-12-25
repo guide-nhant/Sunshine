@@ -6,6 +6,7 @@
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 
 // standard includes
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <string>
@@ -172,6 +173,16 @@ namespace nvhttp {
     return it->second;
   }
 
+  /**
+   * @brief Check whether a client certificate is already on the list.
+   * LumeN clients pair again before every session, always with the same certificate.
+   */
+  bool has_client_cert(const client_t &client, const std::string_view cert_pem) {
+    return std::any_of(client.named_devices.begin(), client.named_devices.end(), [&](const named_cert_t &named_cert) {
+      return named_cert.cert == cert_pem;
+    });
+  }
+
   void save_state() {
     pt::ptree root;
 
@@ -254,11 +265,17 @@ namespace nvhttp {
       }
     }
 
+    size_t duplicates = 0;
     if (root.count("named_devices")) {
       for (auto &[_, el] : root.get_child("named_devices")) {
         named_cert_t named_cert;
         named_cert.name = el.get_child("name").get_value<std::string>();
         named_cert.cert = el.get_child("cert").get_value<std::string>();
+        // Older hosts added an entry for every session. The first one counts, as in is_client_enabled().
+        if (has_client_cert(client, named_cert.cert)) {
+          ++duplicates;
+          continue;
+        }
         named_cert.uuid = el.get_child("uuid").get_value<std::string>();
         named_cert.enabled = el.get<bool>("enabled", true);
         client.named_devices.emplace_back(named_cert);
@@ -272,6 +289,11 @@ namespace nvhttp {
     }
 
     client_root = client;
+
+    if (duplicates > 0) {
+      BOOST_LOG(info) << "Removed "sv << duplicates << " duplicate paired clients, "sv << client_root.named_devices.size() << " left"sv;
+      save_state();
+    }
   }
 
   void add_authorized_client(const std::string &name, std::string &&cert) {
@@ -491,10 +513,12 @@ namespace nvhttp {
     auto verify = crypto::verify256(crypto::x509(client.cert), secret, sign);
     if (same_hash && verify) {
       tree.put("root.paired", 1);
-      add_cert->raise(crypto::x509(client.cert));
 
       // The client is now successfully paired and will be authorized to connect
-      add_authorized_client(client.name, std::move(client.cert));
+      if (!has_client_cert(client_root, client.cert)) {
+        add_cert->raise(crypto::x509(client.cert));
+        add_authorized_client(client.name, std::move(client.cert));
+      }
     } else {
       tree.put("root.paired", 0);
     }
