@@ -127,15 +127,17 @@ void mainThreadLoop(const std::shared_ptr<safe::event_t<bool>> &shutdown_event) 
 
 int main(int argc, char *argv[]) {
 #ifdef __APPLE__
-  // Detach from the Dock immediately — lumen-host is a background
-  // helper inside LumeN.app, not a user-facing app, and ADR 0009
-  // ships it as a flat binary with no Info.plist of its own, so
-  // LSUIElement / LSBackgroundOnly can't be declared the usual way.
-  // TransformProcessType is the canonical runtime equivalent: it
-  // demotes the current process to a UIElement (no Dock tile, no
-  // app menu), and we do it before anything touches NSApp so the
-  // Dock never gets a chance to flash a second LumeN icon next to
-  // the parent.
+  // Stay out of the Dock: lumen-host is a background helper inside
+  // LumeN.app. It is a flat binary with no Info.plist of its own (ADR
+  // 0009), so macOS reads LumeN.app's and registers it as a second LumeN
+  // app; the Dock then adds an icon that stays among the recent apps.
+  // Declare LSUIElement in this process's copy of that Info.plist before
+  // the first call that registers the process. TransformProcessType on its
+  // own is too late, because it registers the process first; it remains as
+  // a fallback.
+  if (auto info = CFBundleGetInfoDictionary(CFBundleGetMainBundle())) {
+    CFDictionarySetValue(const_cast<CFMutableDictionaryRef>(info), CFSTR("LSUIElement"), kCFBooleanTrue);
+  }
   {
     ProcessSerialNumber psn = {0, kCurrentProcess};
     TransformProcessType(&psn, kProcessTransformToUIElementApplication);
